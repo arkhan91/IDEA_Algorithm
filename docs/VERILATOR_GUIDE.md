@@ -162,10 +162,61 @@ For an FPGA or ASIC implementation, options include:
 These are implementation trade-offs, so no clock, enable, or pipeline registers
 are included in the combinational implementation.
 
+For an FPGA pin interface, instantiate `idea_fpga_uart` instead of connecting
+the 128-bit key bus to pins. It reuses the key schedule and round modules and
+presents only UART receive/transmit pins. The parameter defaults assume a
+100 MHz clock and 115200 baud:
+
+```systemverilog
+idea_fpga_uart #(
+    .CLOCK_FREQUENCY_HZ(100_000_000),
+    .BAUD_RATE(115_200)
+) implementation (
+    .clk(clk),
+    .rst_n(rst_n),
+    .uart_rx_in(uart_rx_in),
+    .uart_tx_out(uart_tx_out),
+    .busy(busy)
+);
+```
+
+The FPGA wrapper time-multiplexes one round per clock, so only a single round
+network is required instead of chaining all eight rounds combinationally.
+The transfer has no command byte or frame marker. Send eight plaintext bytes
+followed by sixteen key bytes, all most-significant byte first. After the
+twenty-fourth byte, the FPGA returns eight ciphertext bytes in the same
+big-endian order. Wait for the complete response before sending another frame.
+
+For the Digilent Zybo with an XC7Z010-1CLG400C, instantiate
+`idea_zybo_top`. It fixes the UART timing to the board's 125 MHz PL oscillator.
+The supplied [`zybo_idea.xdc`](../constraints/zybo_idea.xdc) uses clock
+pin `L16`, button `BTN0`, LED0, and 3.3 V Pmod JE UART pins. The onboard Zybo
+USB-UART is connected to the Zynq PS MIO, so a PL-only implementation uses an
+external USB-UART adapter on Pmod JE.
+
+The same physical USB cable normally enumerates both Digilent JTAG and a
+`USB Serial Port (COMx)`. That COM port alone does not imply a direct connection
+to the PL UART: the bytes terminate at PS UART pins on MIO. A design using that
+COM port requires a PS application (and an AXI/EMIO data path) to pass bytes to
+the PL IDEA block. The GUI protocol remains 8N1 at 115200 baud.
+
+Create the device-correct Vivado project and bitstream with:
+
+```text
+vivado -mode batch -source scripts/build_zybo.tcl
+```
+
+The script selects part `xc7z010clg400-1` and writes
+`build/vivado_zybo/idea_zybo.runs/impl_1/idea_zybo_top.bit`.
+For complete board programming, USB-UART wiring, COM-port selection, GUI
+operation, and troubleshooting, follow
+[ZYBO_FPGA_GUI_GUIDE.md](ZYBO_FPGA_GUI_GUIDE.md).
+
 ## 10. Module and naming compatibility
 
 The RTL provides reusable modules named `mulop`, `addop`, `xorop`, `round`,
-`trafo`, and `Idea`.
+`trafo`, `Idea`, `idea_byte_interface`, `uart_rx`, `uart_tx`, and
+`idea_fpga_uart`, and `idea_zybo_top`.
 
 ## 11. Troubleshooting
 
