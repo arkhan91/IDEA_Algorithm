@@ -167,6 +167,33 @@ The protocol is fixed-length and has no command byte:
 - FPGA transmits 8 bytes.
 - A new request may be sent after the response completes.
 
+## 8A. Encryption and decryption behavior
+
+The Zybo and Python GUI currently implement IDEA encryption only:
+
+- Plaintext: 64-bit big-endian value.
+- Master key: 128-bit big-endian value.
+- Ciphertext: 64-bit big-endian value.
+- UART request: 8 plaintext bytes followed by 16 key bytes.
+- UART response: 8 ciphertext bytes.
+
+The FPGA derives the 52 encryption subkeys and performs eight rounds plus the
+final output transform. It does not accept a separate decrypt command.
+
+For IDEA decryption, the 128-bit master key must first be used to derive
+decryption subkeys containing multiplicative and additive inverses in reverse
+round order. The final and round subkey transforms differ from encryption.
+Because this repository does not yet implement those derived subkeys, a
+ciphertext frame sent to the current FPGA is not a decryption request.
+
+Add decryption only after testing:
+
+- Every multiplicative inverse modulo `65537`.
+- Every additive inverse modulo `65536`.
+- Standard encrypted-vector round trips.
+- Random plaintext/key/ciphertext round trips.
+- UART protocol behavior for both successful and malformed frames.
+
 ## 9. Troubleshooting
 
 ### GUI reports timeout

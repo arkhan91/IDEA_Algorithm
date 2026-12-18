@@ -133,6 +133,68 @@ FPGA -> PC: ciphertext[63:56], ..., ciphertext[7:0]
 The UART format is 8 data bits, no parity, and one stop bit (8N1). The core
 accepts the next frame only after all eight response bytes have been sent.
 
+## IDEA encryption and decryption
+
+IDEA operates on 64-bit blocks with a 128-bit master key. All sixteen-bit
+values are interpreted as unsigned words in big-endian block order.
+
+### Encryption
+
+1. Split the 64-bit plaintext into `X1 || X2 || X3 || X4`.
+2. Generate 52 encryption subkeys:
+   `Z1` through `Z52`, six subkeys for each of eight rounds plus four final
+   transform subkeys.
+3. For each round `r = 0..7`, use subkeys `Z(6r+1)..Z(6r+6)`:
+   - `A = X1 * Z(6r+1)` modulo `65537`
+   - `B = X2 + Z(6r+2)` modulo `65536`
+   - `C = X3 + Z(6r+3)` modulo `65536`
+   - `D = X4 * Z(6r+4)` modulo `65537`
+   - `E = A XOR C`
+   - `F = B XOR D`
+   - `G = E * Z(6r+5)` modulo `65537`
+   - `H = (F + G) * Z(6r+6)` modulo `65537`
+   - `I = G + H` modulo `65536`
+   - Round output = `(A XOR H, C XOR H, B XOR I, D XOR I)`
+4. Apply the final transform with subkeys `Z49..Z52`:
+   `(X1*Z49, X3+Z50, X2+Z51, X4*Z52)`.
+5. Concatenate the final four words as the 64-bit ciphertext.
+
+The implementation maps IDEA's input or result value `65536` to the 16-bit
+zero word. Addition is modulo `65536`, XOR is a 16-bit operation, and
+multiplication is modulo `65537`.
+
+### Decryption
+
+Decryption uses the same 52-subkey schedule with reversed round order and
+inverse subkeys. It is not performed by supplying the encryption key again.
+The required inverse values are:
+
+- Multiplicative inverse modulo `65537` for subkeys in the `*` positions.
+- Additive inverse modulo `65536` for subkeys in the `+` positions.
+- Decryption subkey construction reverses encryption subkey groups.
+
+For a documented standard encryption subkey sequence, decryption can use:
+
+```text
+JD1 = Z49^-1       JD2 = -Z50          JD3 = -Z51       JD4 = Z52^-1
+```
+
+followed by the inverse of each round in reverse order. The exact multiplicative
+and additive inverses must use IDEA's 16-bit representations, with zero
+representing `65536` in the multiplicative group.
+
+### Current implementation status
+
+- `Idea.sv` and `Idea_pipelined.sv` implement encryption.
+- `keygenerator.sv` generates encryption subkeys.
+- `idea_byte_interface.sv` accepts plaintext and returns ciphertext.
+- The Python GUI verifies FPGA ciphertext and does not decrypt data.
+- A decryption RTL module or Python API is not currently implemented.
+
+Do not use the encryption bitstream for decryption until a generated
+decryption-subkey schedule and inverse-round implementation are added and
+validated with known-answer vectors.
+
 ## Python GUI verifier
 
 Install the PC-side dependency and launch the GUI with Python:

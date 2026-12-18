@@ -142,6 +142,50 @@ The key generator produces each 16-bit subkey in big-endian word order, then
 rotates the complete 128-bit working key left by 25 before collecting the
 next group. Do not reorder individual words or rotate in 16-bit increments.
 
+## IDEA encryption and decryption reference
+
+### Encryption
+
+Use the 52 generated subkeys in the following order:
+
+1. Eight rounds use subkeys `Z1..Z48`. Each round computes:
+   `A=X1*Z1`, `B=X2+Z2`, `C=X3+Z3`, `D=X4*Z4`,
+   `E=A^C`, `F=B^D`, `G=E*Z5`, `H=(F+G)*Z6`,
+   and `I=G+H`.
+2. The round output is `(A^H, C^H, B^I, D^I)`.
+3. The final transform uses `Z49..Z52`:
+   `(X1*Z49, X3+Z50, X2+Z51, X4*Z52)`.
+
+Here `*` means multiplication modulo `65537`, `+` means addition modulo
+`65536`, and `^` means XOR. The 16-bit value `0x0000` represents `65536`
+for multiplicative operations.
+
+### Decryption
+
+Decryption is not the inverse of the master-key schedule by itself. It requires
+derived decryption subkeys and reversed encryption rounds:
+
+```text
+multiplicative inverse modulo 65537:
+    Z49^-1, Z52^-1
+
+additive inverse modulo 65536:
+    -Z50, -Z51
+```
+
+All remaining round subkeys require their corresponding multiplicative or
+additive inverses and must be ordered from the final round back to the first.
+The output transform and round swap rules must also be reversed.
+
+The repository currently provides encryption only. Before adding a decryption
+module, create independent known-answer tests that cover:
+
+- Multiplicative zero (`0` as `65536`) and general inverses.
+- Additive zero and `65536` modular boundaries.
+- Decryption of the standard vector back to `0000000100020003`.
+- Random encrypt-then-decrypt round trips.
+- Pipelined and UART interfaces, if decryption is exposed through hardware.
+
 ### Round data path
 
 The generate block in `Idea.sv` instantiates eight identical rounds and avoids
@@ -165,12 +209,12 @@ are included in the combinational implementation.
 For an FPGA pin interface, instantiate `idea_fpga_uart` instead of connecting
 the 128-bit key bus to pins. It reuses the key schedule and round modules and
 presents only UART receive/transmit pins. The parameter defaults assume a
-100 MHz clock and 115200 baud:
+100 MHz clock and 57600 baud:
 
 ```systemverilog
 idea_fpga_uart #(
     .CLOCK_FREQUENCY_HZ(100_000_000),
-    .BAUD_RATE(115_200)
+    .BAUD_RATE(57_600)
 ) implementation (
     .clk(clk),
     .rst_n(rst_n),
