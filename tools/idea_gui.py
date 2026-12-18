@@ -144,6 +144,10 @@ class IdeaGui:
 
         self.send_button = ttk.Button(frame, text="Send and verify", command=self.send)
         self.send_button.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(10, 4))
+        self.echo_button = ttk.Button(
+            frame, text="J9 echo test", command=self.echo_test
+        )
+        self.echo_button.grid(row=7, column=2, padx=(6, 0), pady=(10, 4))
         ttk.Label(frame, textvariable=self.status, wraplength=410).grid(
             row=8, column=0, columnspan=2, sticky="w"
         )
@@ -256,6 +260,74 @@ class IdeaGui:
         )
         worker.start()
 
+    def echo_test(self) -> None:
+        try:
+            baud_rate = int(self.baud_rate.get())
+            timeout = float(self.timeout.get())
+            if baud_rate <= 0 or timeout <= 0:
+                raise ValueError("Baud rate and timeout must be positive")
+        except ValueError as error:
+            messagebox.showerror("Invalid input", str(error))
+            return
+
+        selected_port = self._selected_port()
+        if not selected_port:
+            messagebox.showerror("Serial port", "Select a serial port first")
+            return
+
+        self.status.set("Testing J9 echo...")
+        self.send_button.configure(state="disabled")
+        self.echo_button.configure(state="disabled")
+        self.events.put(("log", f"J9 echo test: opening {selected_port} at {baud_rate} baud"))
+        worker = threading.Thread(
+            target=self._echo_exchange,
+            args=(selected_port, baud_rate, timeout),
+            daemon=True,
+        )
+        worker.start()
+
+    def _echo_exchange(self, port: str, baud_rate: int, timeout: float) -> None:
+        try:
+            import serial
+        except ImportError:
+            self.events.put(("error", "pyserial is not installed"))
+            return
+
+        test_byte = bytes([0x5A])
+        try:
+            with serial.Serial(
+                port=port,
+                baudrate=baud_rate,
+                timeout=timeout,
+                bytesize=8,
+                exclusive=True,
+            ) as uart:
+                uart.reset_input_buffer()
+                uart.reset_output_buffer()
+                written = uart.write(test_byte)
+                self.events.put(("log", f"J9 echo TX 1 byte: 5A ({written} written)"))
+                response = uart.read(1)
+                if response == test_byte:
+                    self.events.put(("log", "PASS: J9 echo RX 1 byte: 5A"))
+                    self.events.put(("echo_result", "PASS"))
+                elif response:
+                    self.events.put(
+                        ("log", f"FAIL: J9 echo expected 5A, received {response.hex().upper()}")
+                    )
+                    self.events.put(("echo_result", "FAIL"))
+                else:
+                    self.events.put(
+                        ("log", "FAIL: J9 echo received 0 bytes; check J9 JE1/JE2, ground, and echo bitstream")
+                    )
+                    self.events.put(("echo_result", "TIMEOUT"))
+        except PermissionError:
+            self.events.put(
+                ("error", f"COM port is in use: {port}. Close other serial applications.")
+            )
+        except (OSError, ValueError, RuntimeError) as error:
+            self.events.put(("log", f"J9 echo ERROR: {error}"))
+            self.events.put(("error", str(error)))
+
     def _exchange(
         self,
         port: str,
@@ -273,7 +345,13 @@ class IdeaGui:
             return
 
         try:
-            with serial.Serial(port=port, baudrate=baud_rate, timeout=timeout, bytesize=8) as uart:
+            with serial.Serial(
+                port=port,
+                baudrate=baud_rate,
+                timeout=timeout,
+                bytesize=8,
+                exclusive=True,
+            ) as uart:
                 uart.reset_input_buffer()
                 uart.reset_output_buffer()
                 written = uart.write(request)
@@ -307,6 +385,14 @@ class IdeaGui:
                 self.events.put(("log", f"RX 8 bytes: {response_bytes.hex().upper()}"))
                 self.events.put(("log", verification_log))
                 self.events.put(("result", (bytes(response), expected)))
+        except PermissionError as error:
+            message = (
+                f"COM port is in use or blocked: {port}. "
+                "Close Vivado/serial terminals, other IDEA GUI instances, "
+                "and any COM4 terminal; then refresh and retry."
+            )
+            self.events.put(("log", f"ERROR: {message}"))
+            self.events.put(("error", message))
         except (OSError, ValueError, RuntimeError, TimeoutError) as error:
             self.events.put(("log", f"ERROR: {error}"))
             self.events.put(("error", str(error)))
@@ -324,6 +410,15 @@ class IdeaGui:
                 event, value = self.events.get_nowait()
                 if event == "log":
                     self._append_log(value)
+                elif event == "echo_result":
+                    if value == "PASS":
+                        self.status.set("PASS: J9 UART echo returned 5A.")
+                    elif value == "FAIL":
+                        self.status.set("FAIL: J9 UART echo returned an unexpected byte.")
+                    else:
+                        self.status.set("FAIL: J9 UART echo received 0 bytes.")
+                    self.send_button.configure(state="normal")
+                    self.echo_button.configure(state="normal")
                 elif event == "result":
                     actual, expected = value
                     self.received.set(actual.hex().upper())
@@ -336,6 +431,7 @@ class IdeaGui:
                 else:
                     self.status.set(f"Error: {value}")
                 self.send_button.configure(state="normal")
+                self.echo_button.configure(state="normal")
         except queue.Empty:
             pass
         self.root.after(50, self._process_events)
