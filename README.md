@@ -15,6 +15,7 @@ The synthesizable and tested implementation is in
 - FPGA UART top level for simple PC-to-board verification
 - Python/Tk GUI with an independent IDEA reference implementation
 - Eight IDEA rounds and the final output transformation
+- Eight-stage registered IDEA round pipeline
 - Division-free multiplication modulo `65537`
 - Generated 52-word encryption subkey schedule
 - Combinational, clock-independent core
@@ -38,6 +39,9 @@ PASS: 2016 IDEA vectors matched the reference model
 Run `make test-byte` for the 8-bit transaction interface and `make test-python`
 for the software reference model.
 
+Run `make test-pipelined` for the registered eight-round IDEA core and
+`make test-zybo-uart` for the full `idea_zybo_top` UART transaction.
+
 See the [step-by-step guide](docs/VERILATOR_GUIDE.md) for prerequisites,
 individual lint/build/run commands, testbench details, and troubleshooting.
 For board programming, UART wiring, COM-port setup, and GUI operation, see the
@@ -47,7 +51,7 @@ For board programming, UART wiring, COM-port setup, and GUI operation, see the
 
 The FPGA-facing top level is `idea_fpga_uart` in
 [`idea_fpga_uart.sv`](src/systemverilog/idea_fpga_uart.sv). Its defaults are
-100 MHz and 115200 baud; override `CLOCK_FREQUENCY_HZ` and `BAUD_RATE` to match
+100 MHz and 57600 baud by default; override `CLOCK_FREQUENCY_HZ` and `BAUD_RATE` to match
 the target board. The byte wrapper reuses the key schedule and time-multiplexes
 one IDEA round per clock instead of exposing or placing all eight combinational
 rounds in series. Use a board-level constraint file to connect:
@@ -66,7 +70,7 @@ rounds in series. Use a board-level constraint file to connect:
 to the original Digilent Zybo:
 
 - Zynq device: `xc7z010clg400-1`
-- 125 MHz clock on package pin `L16`
+- 125 MHz board oscillator on package pin `L16`; divided 31.25 MHz core clock
 - Active-high reset on `BTN0` / `R18`
 - Busy indication on `LED0` / `M14`
 - 3.3 V UART on Pmod `JE1` (FPGA RX) and `JE2` (FPGA TX)
@@ -100,7 +104,7 @@ build/vivado_zybo/idea_zybo.runs/impl_1/idea_zybo_top.bit
 ```
 
 Program the FPGA with Vivado Hardware Manager, open the USB-UART adapter in
-the GUI, and leave the 115200 baud setting unchanged.
+the GUI, and use the 57600 baud setting.
 
 To identify the COM port on Windows:
 
@@ -109,7 +113,7 @@ To identify the COM port on Windows:
 3. Find the Digilent/FTDI `USB Serial Port (COMx)` entry. Do not select the
    Digilent JTAG entry.
 4. Close any Vivado serial terminal that has the port open.
-5. Enter `COMx` in the GUI, use `115200`, and keep 8 data bits, no parity,
+5. Enter `COMx` in the GUI, use `57600`, and keep 8 data bits, no parity,
    one stop bit, and no flow control.
 
 For the current PL-only bitstream, use the `Pmod JE` adapter described above
@@ -131,12 +135,25 @@ accepts the next frame only after all eight response bytes have been sent.
 
 ## Python GUI verifier
 
-Install the sole PC-side dependency and launch the GUI:
+Install the PC-side dependency and launch the GUI with Python:
 
 ```bash
 python -m pip install -r requirements.txt
 python tools/idea_gui.py
 ```
+
+Alternatively, use `uv` to run the GUI with `pyserial` without installing it
+globally:
+
+```bash
+uv run --with "pyserial>=3.5,<4" python tools/idea_gui.py
+```
+
+The GUI automatically lists Windows COM ports and supports a **Refresh**
+button. The currently detected USB-UART adapter is `COM4`; use that port for
+the 57600 baud connection. The communication log shows the selected port,
+24 transmitted request bytes, partial/full response bytes, and exchange errors
+for debugging.
 
 The default key and plaintext are a known IDEA test vector. The GUI computes
 the expected ciphertext, sends plaintext and key over the selected serial port,

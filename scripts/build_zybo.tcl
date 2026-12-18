@@ -13,6 +13,7 @@ set source_files {
   keygenerator.sv
   round.sv
   trafo.sv
+  Idea_pipelined.sv
   idea_byte_interface.sv
   uart.sv
   idea_fpga_uart.sv
@@ -28,7 +29,7 @@ add_files -fileset constrs_1 -norecurse \
     [file join $repository_root constraints zybo_idea.xdc]
 
 set_property top idea_zybo_top [get_filesets sources_1]
-set_property target_language SystemVerilog [current_project]
+set_property target_language Verilog [current_project]
 update_compile_order -fileset sources_1
 
 if {[get_property top [get_filesets sources_1]] ne "idea_zybo_top"} {

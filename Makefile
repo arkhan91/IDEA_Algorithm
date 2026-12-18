@@ -12,9 +12,10 @@ SV_SOURCES := \
 	src/systemverilog/keygenerator.sv \
 	src/systemverilog/round.sv \
 	src/systemverilog/trafo.sv \
-	src/systemverilog/Idea.sv
+	src/systemverilog/Idea.sv \
+	src/systemverilog/Idea_pipelined.sv
 
-.PHONY: all lint build run test test-byte test-python clean
+.PHONY: all lint build run test test-pipelined test-zybo-uart test-byte test-python clean
 
 all: test test-byte test-python
 
@@ -35,7 +36,21 @@ build:
 run: build
 	./$(OBJ_DIR)/VIdea
 
-test: lint run
+test: lint run test-pipelined
+
+test-pipelined:
+	mkdir -p build/verilator_pipeline
+	verilator --cc --exe --build -Wall -Wno-DECLFILENAME \
+		--top-module Idea_pipelined --Mdir build/verilator_pipeline \
+		$(SV_SOURCES) sim/tb_idea_pipelined.cpp
+	./build/verilator_pipeline/VIdea_pipelined
+
+test-zybo-uart:
+	mkdir -p build/verilator_zybo_uart
+	verilator --cc --exe --build -Wall -Wno-DECLFILENAME \
+		--top-module idea_zybo_top --Mdir build/verilator_zybo_uart \
+		$(SV_SOURCES) $(FPGA_SOURCES) sim/tb_idea_zybo_uart.cpp
+	./build/verilator_zybo_uart/Videa_zybo_top
 
 test-byte: lint
 	mkdir -p $(BYTE_OBJ_DIR)
@@ -50,6 +65,7 @@ test-python:
 		assert multiply(0, 1) == 0; \
 		assert encrypt_block(int('00010002000300040005000600070008', 16), \
 		int('0000000100020003', 16)) == 0x11FBED2B01986DE5"
+	python -m unittest discover -s tests -v
 
 clean:
 	rm -rf $(OBJ_DIR)

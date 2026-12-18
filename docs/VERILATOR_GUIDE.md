@@ -180,8 +180,10 @@ idea_fpga_uart #(
 );
 ```
 
-The FPGA wrapper time-multiplexes one round per clock, so only a single round
-network is required instead of chaining all eight rounds combinationally.
+The standalone IDEA core also provides `Idea_pipelined`, which registers the
+output of each of the eight IDEA rounds. The Zybo byte interface uses this
+eight-stage pipeline and holds the complete transaction until the pipeline
+produces the ciphertext.
 The transfer has no command byte or frame marker. Send eight plaintext bytes
 followed by sixteen key bytes, all most-significant byte first. After the
 twenty-fourth byte, the FPGA returns eight ciphertext bytes in the same
@@ -198,7 +200,7 @@ The same physical USB cable normally enumerates both Digilent JTAG and a
 `USB Serial Port (COMx)`. That COM port alone does not imply a direct connection
 to the PL UART: the bytes terminate at PS UART pins on MIO. A design using that
 COM port requires a PS application (and an AXI/EMIO data path) to pass bytes to
-the PL IDEA block. The GUI protocol remains 8N1 at 115200 baud.
+the PL IDEA block. The Zybo GUI protocol remains 8N1 at 57600 baud.
 
 Create the device-correct Vivado project and bitstream with:
 

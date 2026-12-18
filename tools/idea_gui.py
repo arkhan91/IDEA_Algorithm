@@ -80,6 +80,22 @@ def parse_hex(value: str, byte_count: int, label: str) -> bytes:
         raise ValueError(f"{label} contains a non-hexadecimal character") from error
 
 
+def verify_exchange(request: bytes, actual: bytes, expected: bytes) -> tuple[bool, str]:
+    if len(request) != FRAME_SIZE:
+        return False, f"TX length {len(request)} != {FRAME_SIZE}"
+    if len(actual) != RESPONSE_SIZE:
+        return False, f"RX length {len(actual)} != {RESPONSE_SIZE}"
+    if actual != expected:
+        return False, (
+            f"FAIL: TX[0]={request[0]:02X}, RX[0]={actual[0]:02X}; "
+            f"expected={expected.hex().upper()}, received={actual.hex().upper()}"
+        )
+    return True, (
+        f"PASS: TX[0]={request[0]:02X}, RX[0]={actual[0]:02X}; "
+        f"RX 8 bytes={actual.hex().upper()}"
+    )
+
+
 class IdeaGui:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
@@ -90,8 +106,9 @@ class IdeaGui:
         frame = ttk.Frame(root, padding=14)
         frame.grid(row=0, column=0, sticky="nsew")
 
-        self.port = tk.StringVar(value="COM3")
-        self.baud_rate = tk.StringVar(value="115200")
+        self.port = tk.StringVar(value="")
+        self.port_options: list[str] = []
+        self.baud_rate = tk.StringVar(value="57600")
         self.plaintext = tk.StringVar(value=STANDARD_PLAINTEXT)
         self.key = tk.StringVar(value=STANDARD_KEY)
         self.expected = tk.StringVar()
@@ -99,8 +116,26 @@ class IdeaGui:
         self.status = tk.StringVar(value="Ready")
         self.timeout = tk.StringVar(value="3.0")
 
-        self._add_entry(frame, 0, "Serial port", self.port, width=14)
-        self._add_entry(frame, 1, "Baud rate", self.baud_rate, width=14)
+        ttk.Label(frame, text="Serial port").grid(
+            row=0, column=0, sticky="w", padx=(0, 10), pady=2
+        )
+        self.port_combo = ttk.Combobox(
+            frame, textvariable=self.port, values=[], width=30, state="normal"
+        )
+        self.port_combo.grid(row=0, column=1, sticky="ew", pady=2)
+        ttk.Button(frame, text="Refresh", command=self._refresh_ports).grid(
+            row=0, column=2, padx=(6, 0), pady=2
+        )
+        ttk.Label(frame, text="Baud rate").grid(
+            row=1, column=0, sticky="w", padx=(0, 10), pady=2
+        )
+        ttk.Combobox(
+            frame,
+            textvariable=self.baud_rate,
+            values=["57600", "115200", "9600"],
+            width=12,
+            state="readonly",
+        ).grid(row=1, column=1, sticky="ew", pady=2)
         self._add_entry(frame, 2, "Timeout (s)", self.timeout, width=14)
         self._add_entry(frame, 3, "Plaintext (64 bit)", self.plaintext, width=36)
         self._add_entry(frame, 4, "Key (128 bit)", self.key, width=36)
@@ -112,11 +147,59 @@ class IdeaGui:
         ttk.Label(frame, textvariable=self.status, wraplength=410).grid(
             row=8, column=0, columnspan=2, sticky="w"
         )
+        ttk.Label(frame, text="Communication log").grid(
+            row=9, column=0, columnspan=2, sticky="w", pady=(8, 2)
+        )
+        log_frame = ttk.Frame(frame)
+        log_frame.grid(row=10, column=0, columnspan=3, sticky="nsew")
+        self.log = tk.Text(log_frame, width=54, height=8, state="disabled", wrap="word")
+        log_scrollbar = ttk.Scrollbar(log_frame, orient="vertical", command=self.log.yview)
+        self.log.configure(yscrollcommand=log_scrollbar.set)
+        self.log.grid(row=0, column=0, sticky="nsew")
+        log_scrollbar.grid(row=0, column=1, sticky="ns")
+        log_frame.grid_columnconfigure(0, weight=1)
 
         self.plaintext.trace_add("write", self._update_expected)
         self.key.trace_add("write", self._update_expected)
         self._update_expected()
+        self._refresh_ports()
         self.root.after(50, self._process_events)
+
+    def _refresh_ports(self) -> None:
+        try:
+            import serial.tools.list_ports
+        except ImportError:
+            self.status.set("pyserial is not installed.")
+            return
+
+        detected = list(serial.tools.list_ports.comports())
+        options = [port.device for port in detected]
+        labels = [f"{port.device} - {port.description}" for port in detected]
+        self.port_options = options
+        self.port_combo.configure(values=labels)
+
+        if self.port.get():
+            selected = self.port.get()
+            if " - " in selected:
+                selected = selected.split(" - ", 1)[0]
+        elif "COM4" in options:
+            selected = "COM4"
+        elif options:
+            selected = options[0]
+        else:
+            selected = ""
+
+        self.port.set(selected)
+        if not options:
+            self.status.set("No serial ports detected. Connect the USB-UART adapter and refresh.")
+            self.events.put(("log", "No serial ports detected"))
+        elif selected:
+            self.status.set(f"Ready on {selected}.")
+            self.events.put(("log", f"Detected {selected}; ready for serial communication"))
+
+    def _selected_port(self) -> str:
+        selected = self.port.get().strip()
+        return selected.split(" - ", 1)[0] if " - " in selected else selected
 
     @staticmethod
     def _add_entry(
@@ -161,10 +244,14 @@ class IdeaGui:
         expected = encrypt_block(
             int.from_bytes(key, "big"), int.from_bytes(plaintext, "big")
         ).to_bytes(8, "big")
+        selected_port = self._selected_port()
+        self.events.put(("log", f"Opening {selected_port} at {baud_rate} baud"))
+        self.events.put(("log", f"TX 24 bytes: {request.hex().upper()}"))
+        self.events.put(("log", f"TX[0] test byte: {request[0]:02X}"))
 
         worker = threading.Thread(
             target=self._exchange,
-            args=(self.port.get(), baud_rate, timeout, request, expected),
+            args=(selected_port, baud_rate, timeout, request, expected),
             daemon=True,
         )
         worker.start()
@@ -192,24 +279,52 @@ class IdeaGui:
                 written = uart.write(request)
                 if written != FRAME_SIZE:
                     raise RuntimeError(f"UART accepted {written} of {FRAME_SIZE} bytes")
-
+                self.events.put(("log", f"UART write accepted {written} bytes"))
                 response = bytearray()
                 deadline = time.monotonic() + timeout
                 while len(response) < RESPONSE_SIZE and time.monotonic() < deadline:
                     response.extend(uart.read(RESPONSE_SIZE - len(response)))
+                    if response:
+                        self.events.put(("log", f"RX partial: {bytes(response).hex().upper()}"))
+                        if len(response) >= 1:
+                            self.events.put(
+                                ("log", f"RX[0] received byte: {response[0]:02X}")
+                            )
                 if len(response) != RESPONSE_SIZE:
+                    self.events.put(
+                        (
+                            "log",
+                            "No/short response: reprogram the latest "
+                            "idea_zybo_top.bit, verify J9 JE1/JE2 wiring, "
+                            "57600 baud, ground, 3.3 V levels, and reset",
+                        )
+                    )
                     raise TimeoutError(
                         f"Received {len(response)} of {RESPONSE_SIZE} ciphertext bytes"
                     )
+                response_bytes = bytes(response)
+                verified, verification_log = verify_exchange(request, response_bytes, expected)
+                self.events.put(("log", f"RX 8 bytes: {response_bytes.hex().upper()}"))
+                self.events.put(("log", verification_log))
                 self.events.put(("result", (bytes(response), expected)))
         except (OSError, ValueError, RuntimeError, TimeoutError) as error:
+            self.events.put(("log", f"ERROR: {error}"))
             self.events.put(("error", str(error)))
+
+    def _append_log(self, message: object) -> None:
+        timestamp = time.strftime("%H:%M:%S")
+        self.log.configure(state="normal")
+        self.log.insert("end", f"[{timestamp}] {message}\n")
+        self.log.see("end")
+        self.log.configure(state="disabled")
 
     def _process_events(self) -> None:
         try:
             while True:
                 event, value = self.events.get_nowait()
-                if event == "result":
+                if event == "log":
+                    self._append_log(value)
+                elif event == "result":
                     actual, expected = value
                     self.received.set(actual.hex().upper())
                     if actual == expected:

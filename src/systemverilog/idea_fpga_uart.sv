@@ -1,6 +1,6 @@
 module idea_fpga_uart #(
     parameter int CLOCK_FREQUENCY_HZ = 100_000_000,
-    parameter int BAUD_RATE = 115_200
+    parameter int BAUD_RATE = 57_600
 ) (
     input  logic clk,
     input  logic rst_n,

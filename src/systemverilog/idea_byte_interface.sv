@@ -14,36 +14,26 @@ module idea_byte_interface
   typedef enum logic [1:0] {
     RECEIVE_FRAME,
     COMPUTE,
+    WAIT_PIPELINE,
     SEND_OUTPUT
   } state_t;
 
   state_t state;
   logic [4:0]  rx_count;
   logic [2:0]  tx_count;
-  logic [3:0]  round_index;
   logic [63:0] plaintext;
   logic [127:0] key;
   logic [63:0] result;
-  logic [15:0] round_word_1;
-  logic [15:0] round_word_2;
-  logic [15:0] round_word_3;
-  logic [15:0] round_word_4;
-  logic [15:0] next_word_1;
-  logic [15:0] next_word_2;
-  logic [15:0] next_word_3;
-  logic [15:0] next_word_4;
-  logic [15:0] final_word_1;
-  logic [15:0] final_word_2;
-  logic [15:0] final_word_3;
-  logic [15:0] final_word_4;
-  logic [15:0] subkey [0:NUM_SUBKEYS-1];
-  logic [5:0] round_subkey_base;
+  logic pipeline_valid;
+  logic pipeline_valid_out;
+  logic [15:0] pipeline_y1;
+  logic [15:0] pipeline_y2;
+  logic [15:0] pipeline_y3;
+  logic [15:0] pipeline_y4;
 
   assign rx_ready = (state == RECEIVE_FRAME);
   assign busy = (state != RECEIVE_FRAME);
   assign tx_valid = (state == SEND_OUTPUT);
-  assign round_subkey_base =
-      (round_index < 4'd8) ? ({2'b0, round_index} * 6'd6) : 6'd0;
 
   always_comb begin
     unique case (tx_count)
@@ -58,54 +48,32 @@ module idea_byte_interface
     endcase
   end
 
-  keygenerator schedule (
+  Idea_pipelined pipeline (
+      .clk(clk),
+      .rst_n(rst_n),
+      .valid_in(pipeline_valid),
       .a(key),
-      .subkey(subkey));
-
-  idea_round active_round (
-      .z1(subkey[round_subkey_base + 0]),
-      .z2(subkey[round_subkey_base + 1]),
-      .z3(subkey[round_subkey_base + 2]),
-      .z4(subkey[round_subkey_base + 3]),
-      .z5(subkey[round_subkey_base + 4]),
-      .z6(subkey[round_subkey_base + 5]),
-      .x1(round_word_1),
-      .x2(round_word_2),
-      .x3(round_word_3),
-      .x4(round_word_4),
-      .y1(next_word_1),
-      .y2(next_word_2),
-      .y3(next_word_3),
-      .y4(next_word_4));
-
-  idea_transform output_transform (
-      .z1(subkey[48]),
-      .z2(subkey[49]),
-      .z3(subkey[50]),
-      .z4(subkey[51]),
-      .x1(round_word_1),
-      .x2(round_word_2),
-      .x3(round_word_3),
-      .x4(round_word_4),
-      .y1(final_word_1),
-      .y2(final_word_2),
-      .y3(final_word_3),
-      .y4(final_word_4));
+      .x1(plaintext[63:48]),
+      .x2(plaintext[47:32]),
+      .x3(plaintext[31:16]),
+      .x4(plaintext[15:0]),
+      .valid_out(pipeline_valid_out),
+      .y1(pipeline_y1),
+      .y2(pipeline_y2),
+      .y3(pipeline_y3),
+      .y4(pipeline_y4));
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       state <= RECEIVE_FRAME;
       rx_count <= 5'd0;
       tx_count <= 3'd0;
-      round_index <= 4'd0;
       plaintext <= 64'd0;
       key <= 128'd0;
       result <= 64'd0;
-      round_word_1 <= 16'd0;
-      round_word_2 <= 16'd0;
-      round_word_3 <= 16'd0;
-      round_word_4 <= 16'd0;
+      pipeline_valid <= 1'b0;
     end else begin
+      pipeline_valid <= 1'b0;
       case (state)
         RECEIVE_FRAME: begin
           if (rx_valid) begin
@@ -117,11 +85,6 @@ module idea_byte_interface
 
             if (rx_count == 5'd23) begin
               rx_count <= 5'd0;
-              round_index <= 4'd0;
-              round_word_1 <= plaintext[63:48];
-              round_word_2 <= plaintext[47:32];
-              round_word_3 <= plaintext[31:16];
-              round_word_4 <= plaintext[15:0];
               state <= COMPUTE;
             end else begin
               rx_count <= rx_count + 1'b1;
@@ -130,18 +93,17 @@ module idea_byte_interface
         end
 
         COMPUTE: begin
-          if (round_index < 4'd8) begin
-            round_word_1 <= next_word_1;
-            round_word_2 <= next_word_2;
-            round_word_3 <= next_word_3;
-            round_word_4 <= next_word_4;
-            round_index <= round_index + 1'b1;
-          end else begin
+          pipeline_valid <= 1'b1;
+          state <= WAIT_PIPELINE;
+        end
+
+        WAIT_PIPELINE: begin
+          if (pipeline_valid_out) begin
             result <= {
-                final_word_1,
-                final_word_2,
-                final_word_3,
-                final_word_4
+                pipeline_y1,
+                pipeline_y2,
+                pipeline_y3,
+                pipeline_y4
             };
             tx_count <= 3'd0;
             state <= SEND_OUTPUT;

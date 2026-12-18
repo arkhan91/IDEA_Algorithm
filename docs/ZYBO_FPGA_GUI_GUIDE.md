@@ -9,10 +9,10 @@ The repository's Zybo wrapper uses:
 
 | Function | Zybo resource | FPGA package pin |
 |---|---|---|
-| 125 MHz PL clock | System clock | `L16` |
+| 125 MHz board oscillator | System clock | `L16` |
 | Active-high reset | BTN0 | `R18` |
-| UART receive | Pmod JE1 | `V12` |
-| UART transmit | Pmod JE2 | `W16` |
+| UART receive | J9 / Pmod JE1 | `V12` |
+| UART transmit | J9 / Pmod JE2 | `W16` |
 | Busy indication | LED0 | `M14` |
 
 All external signals are 3.3 V LVCMOS. The pin assignments are in
@@ -37,12 +37,12 @@ The current bitstream does not include that software/bridge.
 ## 3. UART adapter wiring
 
 For the PL-only bitstream, connect a separate **3.3 V USB-UART adapter** to
-Pmod JE:
+J9 (Pmod JE):
 
 ```text
-USB-UART TX  -> Zybo JE1 / V12
-USB-UART RX  -> Zybo JE2 / W16
-USB-UART GND -> Zybo Pmod GND
+USB-UART TX  -> Zybo J9 JE1 / V12
+USB-UART RX  <- Zybo J9 JE2 / W16
+USB-UART GND -> Zybo J9 Pmod GND
 ```
 
 Use a 3.3 V TTL adapter. Do not connect an RS-232-level adapter directly to the
@@ -96,7 +96,8 @@ Keep the board and USB-UART adapter connected, then:
 1. Open **Device Manager**.
 2. Expand **Ports (COM & LPT)**.
 3. Locate the adapter's `USB Serial Port (COMx)` entry.
-4. Enter only the COM name, such as `COM4`, in the GUI.
+4. Use the GUI's Serial port dropdown or select `COM4` when it is detected.
+   Click **Refresh** after plugging in or reconnecting the adapter.
 5. Close Vivado terminals or other serial programs that may own the port.
 
 If both the Zybo cable and an external adapter are connected, unplug the
@@ -106,7 +107,7 @@ Serial settings:
 
 | Setting | Value |
 |---|---:|
-| Baud rate | 115200 |
+| Baud rate | 57600 |
 | Data bits | 8 |
 | Parity | None |
 | Stop bits | 1 |
@@ -129,7 +130,7 @@ python tools/idea_gui.py
 Enter:
 
 - The external USB-UART adapter's `COMx`.
-- Baud rate `115200`.
+- Baud rate `57600`.
 - A 16-digit hexadecimal plaintext.
 - A 32-digit hexadecimal key.
 
@@ -171,7 +172,12 @@ The protocol is fixed-length and has no command byte:
 ### GUI reports timeout
 
 - Confirm the selected COM port belongs to the external USB-UART adapter.
+- In the GUI, click **Refresh** and select `COM4` if that is the detected FTDI
+  USB-UART port.
 - Confirm adapter TX is connected to JE1 and adapter RX to JE2.
+- Reprogram `build/vivado_zybo/idea_zybo.runs/impl_1/idea_zybo_top.bit`;
+  24 transmitted bytes prove the PC/COM/adapter receive path, but not that the
+  latest pipeline bitstream is running.
 - Confirm the adapter and Zybo share ground.
 - Confirm the adapter is 3.3 V.
 - Close other serial applications.
